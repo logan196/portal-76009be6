@@ -18,30 +18,55 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;display:none;backg
 <button id="go" type="submit">Open portal</button><div class="err" id="err"></div></form></div>
 <iframe id="app" title="Portal"></iframe>
 <script>
-const CFG = {"salt": "l1zfTobGZ2nofaDCu12u0g==", "iter": 600000, "mid": "c60c5f6d7ec7b78c1870dc80", "check": "461f9487e203dc13e2921fe0"};
+const CFG = {"salt": "LacbsAEHzXWD/nZl7jM29Q==", "iter": 600000, "mid": "ad7aa2e242e30f913669fd6f", "check": "343393a5a8782cb649bd8b7d"};
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-async function derive(pw) {
+class StaleError extends Error {} /* blob store moved on from this (browser-cached) copy of the page */
+async function derive(pw, cfg) {
   const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: b64(CFG.salt), iterations: CFG.iter }, base, 256));
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: b64(cfg.salt), iterations: cfg.iter }, base, 256));
 }
-async function check(raw) {
+async function check(raw, cfg) {
+  const r = await fetch("b/" + cfg.check + ".bin", { cache: "no-cache" });
+  if (!r.ok) throw new StaleError("check blob " + r.status);
+  const buf = new Uint8Array(await r.arrayBuffer());
   const k = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
-  const buf = new Uint8Array(await (await fetch("b/" + CFG.check + ".bin")).arrayBuffer());
-  await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12), additionalData: new TextEncoder().encode(CFG.check) }, k, buf.slice(12));
+  await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12), additionalData: new TextEncoder().encode(cfg.check) }, k, buf.slice(12));
 }
-async function unlock(raw) {
-  const reg = await navigator.serviceWorker.register("sw.js"); await navigator.serviceWorker.ready;
+async function unlock(raw, cfg) {
+  const reg = await navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }); await navigator.serviceWorker.ready;
   const sw = reg.active || navigator.serviceWorker.controller;
-  await new Promise((res, rej) => { const ch = new MessageChannel(); ch.port1.onmessage = e => e.data.ok ? res() : rej(); sw.postMessage({ type: "key", raw: raw.buffer, mid: CFG.mid }, [ch.port2]); });
+  await new Promise((res, rej) => { const ch = new MessageChannel(); ch.port1.onmessage = e => e.data.ok ? res() : rej(new Error(e.data.error || "unlock failed")); sw.postMessage({ type: "key", raw: raw.buffer, mid: cfg.mid }, [ch.port2]); });
   if (!navigator.serviceWorker.controller) { await new Promise(r => setTimeout(r, 300)); }
   document.getElementById("gate").style.display = "none";
   const f = document.getElementById("app"); f.src = "app/index.html" + location.search; f.style.display = "block";
 }
+async function freshCfg() { /* bypass the browser cache and read the page as currently deployed */
+  const html = await (await fetch(location.pathname + location.search, { cache: "reload" })).text();
+  const m = html.match(/const CFG = (\{[^;]*\});/);
+  if (!m) return null;
+  try { const c = JSON.parse(m[1]); return c && c.check && c.check !== CFG.check ? c : null; } catch (e) { return null; }
+}
+async function tryOpen(pw, cfg) { const raw = await derive(pw, cfg); await check(raw, cfg); await unlock(raw, cfg); }
 document.getElementById("f").onsubmit = async ev => {
   ev.preventDefault(); const btn = document.getElementById("go"), err = document.getElementById("err");
   if (!("serviceWorker" in navigator) || !crypto.subtle) { err.textContent = "This browser cannot open the portal (needs HTTPS and a modern browser)."; return; }
   btn.disabled = true; btn.textContent = "Unlocking…"; err.textContent = "";
-  try { const raw = await derive(document.getElementById("pw").value); await check(raw); await unlock(raw); }
-  catch (e) { err.textContent = "Incorrect password."; btn.disabled = false; btn.textContent = "Open portal"; }
+  const pw = document.getElementById("pw").value;
+  try { await tryOpen(pw, CFG); return; }
+  catch (e) {
+    if (e instanceof StaleError) {
+      /* this copy of the page predates the latest deploy: retry once against the fresh config */
+      try {
+        const c = await freshCfg();
+        if (c) { await tryOpen(pw, c); return; }
+        err.textContent = "The portal was updated moments ago. Reload this page and try again.";
+      } catch (e2) {
+        err.textContent = e2 instanceof StaleError ? "The portal is updating right now. Try again in a minute." : "Incorrect password.";
+      }
+    } else {
+      err.textContent = "Incorrect password.";
+    }
+    btn.disabled = false; btn.textContent = "Open portal";
+  }
 };
 </script></body></html>
