@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Monack Lab · GSE309522 spatial workbench</title>
+<style>
+html,body{margin:0;height:100%;background:#fff;color:#0B1F2A;font-family:Inter,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
+.wrap{display:flex;align-items:center;justify-content:center;height:100%}
+.card{width:340px;border:1px solid #D6DEE3;border-radius:8px;padding:28px 28px 22px;box-shadow:0 2px 14px rgba(11,31,42,.06)}
+.brand{font-weight:700;letter-spacing:.2px;color:#1F6F78;font-size:13px;text-transform:uppercase}
+h1{font-size:19px;margin:8px 0 4px}p{font-size:13px;color:#566474;margin:0 0 16px}
+input{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #C9D1D7;border-radius:6px;font-size:14px}
+button{margin-top:12px;width:100%;padding:10px;border:0;border-radius:6px;background:#1F6F78;color:#fff;font-size:14px;cursor:pointer}
+button:disabled{opacity:.6}.err{color:#C2410C;font-size:12px;min-height:16px;margin-top:8px}
+iframe{position:fixed;inset:0;width:100%;height:100%;border:0;display:none;background:#fff}
+</style></head><body>
+<div class="wrap" id="gate"><form class="card" id="f">
+<div class="brand">Artemis Biolabs</div><h1>Monack Lab · GSE309522 spatial workbench</h1><p>Private portal. Enter the password you were given.</p>
+<input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus>
+<button id="go" type="submit">Open portal</button><div class="err" id="err"></div></form></div>
+<iframe id="app" title="Portal"></iframe>
+<script>
+const CFG = {"salt": "G9UhGhrVZ/nrAXtvmQO+Dg==", "iter": 600000, "mid": "444eb5e7019a565727d3acd1", "check": "ae28806f700795ac8925e7ac"};
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function derive(pw) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: b64(CFG.salt), iterations: CFG.iter }, base, 256));
+}
+async function check(raw) {
+  const k = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+  const buf = new Uint8Array(await (await fetch("b/" + CFG.check + ".bin")).arrayBuffer());
+  await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12), additionalData: new TextEncoder().encode(CFG.check) }, k, buf.slice(12));
+}
+async function unlock(raw) {
+  const reg = await navigator.serviceWorker.register("sw.js"); await navigator.serviceWorker.ready;
+  const sw = reg.active || navigator.serviceWorker.controller;
+  await new Promise((res, rej) => { const ch = new MessageChannel(); ch.port1.onmessage = e => e.data.ok ? res() : rej(); sw.postMessage({ type: "key", raw: raw.buffer, mid: CFG.mid }, [ch.port2]); });
+  if (!navigator.serviceWorker.controller) { await new Promise(r => setTimeout(r, 300)); }
+  document.getElementById("gate").style.display = "none";
+  const f = document.getElementById("app"); f.src = "app/index.html" + location.search; f.style.display = "block";
+}
+document.getElementById("f").onsubmit = async ev => {
+  ev.preventDefault(); const btn = document.getElementById("go"), err = document.getElementById("err");
+  if (!("serviceWorker" in navigator) || !crypto.subtle) { err.textContent = "This browser cannot open the portal (needs HTTPS and a modern browser)."; return; }
+  btn.disabled = true; btn.textContent = "Unlocking…"; err.textContent = "";
+  try { const raw = await derive(document.getElementById("pw").value); await check(raw); await unlock(raw); }
+  catch (e) { err.textContent = "Incorrect password."; btn.disabled = false; btn.textContent = "Open portal"; }
+};
+</script></body></html>
