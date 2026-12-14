@@ -51,7 +51,7 @@ document.getElementById("f").onsubmit = async ev => {
   ev.preventDefault(); const btn = document.getElementById("go"), err = document.getElementById("err");
   if (!("serviceWorker" in navigator) || !crypto.subtle) { err.textContent = "This browser cannot open the portal (needs HTTPS and a modern browser)."; return; }
   btn.disabled = true; btn.textContent = "Unlocking…"; err.textContent = "";
-  const pw = document.getElementById("pw").value;
+  const pw = document.getElementById("pw").value.trim();
   try { await tryOpen(pw, CFG); return; }
   catch (e) {
     if (e instanceof StaleError) {
